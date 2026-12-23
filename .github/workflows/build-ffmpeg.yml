@@ -34,6 +34,7 @@ jobs:
             mingw-w64-ucrt-x86_64-nasm
             mingw-w64-ucrt-x86_64-pkgconf
             mingw-w64-ucrt-x86_64-zlib
+            mingw-w64-ucrt-x86_64-libiconv
             mingw-w64-ucrt-x86_64-lame
             mingw-w64-ucrt-x86_64-opus
             mingw-w64-ucrt-x86_64-libwebp
@@ -84,6 +85,7 @@ jobs:
             --pkg-config-flags="--static" \
             --extra-cflags="-O2" \
             --extra-ldflags="-static -static-libgcc -static-libstdc++" \
+            --extra-libs="-lm -liconv -lpthread" \
             --enable-static \
             --disable-shared \
             --disable-everything \
@@ -118,7 +120,8 @@ jobs:
             --enable-decoder=aac,aac_fixed,ac3,eac3,flac,alac,mp3,mp3float,opus,vorbis,pcm_s16le,pcm_s16be,pcm_s24le,pcm_s32le,pcm_f32le,pcm_u8,mjpeg,png,webp,bmp,gif,subrip,srt,webvtt,ass,ssa,mov_text,text \
             --enable-encoder=aac,flac,alac,pcm_s16le,libmp3lame,libopus,vorbis,mjpeg,png,libwebp,libwebp_anim,subrip,srt,webvtt,ass,ssa,mov_text \
             \
-            --enable-filter=aformat,anull,aresample,asetpts,atempo,channelmap,channelsplit,volume,format,null,scale,copy
+            --enable-filter=aformat,anull,aresample,asetpts,atempo,channelmap,channelsplit,volume,format,null,scale,copy \
+            || { echo "=== ffbuild/config.log (last 40 lines) ==="; tail -n 40 ffbuild/config.log; exit 1; }
 
           make -j"$(nproc)"
           make install
