@@ -35,6 +35,7 @@ jobs:
             mingw-w64-ucrt-x86_64-pkgconf
             mingw-w64-ucrt-x86_64-zlib
             mingw-w64-ucrt-x86_64-libiconv
+            mingw-w64-ucrt-x86_64-mpg123
             mingw-w64-ucrt-x86_64-lame
             mingw-w64-ucrt-x86_64-opus
             mingw-w64-ucrt-x86_64-libwebp
@@ -85,7 +86,7 @@ jobs:
             --pkg-config-flags="--static" \
             --extra-cflags="-O2" \
             --extra-ldflags="-static -static-libgcc -static-libstdc++" \
-            --extra-libs="-lm -liconv -lpthread" \
+            --extra-libs="-lmpg123 -lm -liconv -lpthread" \
             --enable-static \
             --disable-shared \
             --disable-everything \
