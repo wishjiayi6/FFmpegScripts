@@ -184,7 +184,7 @@ jobs:
           - arch: arm64
             ffmpeg_arch: arm64
             gnu_host: aarch64-apple-darwin
-            runner: macos-14
+            runner: macos-15
           - arch: x64
             ffmpeg_arch: x86_64
             gnu_host: x86_64-apple-darwin
