@@ -1,4 +1,17 @@
-# --- 开始 ---
+# ==============================================================================
+# 优哔Down 专用精简版 FFmpeg (Windows x64 + macOS arm64/x64 静态编译) GitHub Actions
+# ==============================================================================
+# 使用方法：
+# 1. 打开仓库的 Actions -> Build Trimmed FFmpeg (Windows & macOS) -> Run workflow：
+#    - ffmpeg_version 留空或填 latest：自动拉取最新稳定版 FFmpeg 源码
+#    - 也可手动填指定版本，如 7.1.1 或 8.0
+#    - target_platform 可选 all（默认，同时编 3 份）、windows、macos
+# 2. 等待几分钟编译完成后，在本次 Action 页面的 Artifacts 里下载对应压缩包：
+#    - ffmpeg-<ver>-ybdown-win64.zip       (Windows x64，无 DLL 依赖)
+#    - ffmpeg-<ver>-ybdown-macos-arm64.zip (macOS Apple Silicon，无 Homebrew dylib 依赖，已 ad-hoc 签名)
+#    - ffmpeg-<ver>-ybdown-macos-x64.zip   (macOS Intel，无 Homebrew dylib 依赖，已 ad-hoc 签名)
+# ==============================================================================
+
 name: Build Trimmed FFmpeg (Windows & macOS)
 
 on:
@@ -49,6 +62,10 @@ jobs:
             mingw-w64-ucrt-x86_64-lame
             mingw-w64-ucrt-x86_64-opus
             mingw-w64-ucrt-x86_64-libwebp
+            mingw-w64-ucrt-x86_64-x264
+            mingw-w64-ucrt-x86_64-dav1d
+            mingw-w64-ucrt-x86_64-ffnvcodec-headers
+            mingw-w64-ucrt-x86_64-amf-headers
 
       - name: Resolve FFmpeg version
         id: version
@@ -57,7 +74,6 @@ jobs:
           REQ_VER="${{ inputs.ffmpeg_version }}"
           REQ_VER="$(echo "${REQ_VER}" | tr -d '[:space:]')"
           if [ -z "${REQ_VER}" ] || [ "${REQ_VER}" = "latest" ]; then
-            # 从 FFmpeg 官方下载目录自动解析最新稳定版本号
             RESOLVED="$(curl -fsSL https://ffmpeg.org/releases/ \
               | grep -oE 'ffmpeg-[0-9]+\.[0-9]+(\.[0-9]+)?\.tar\.xz' \
               | sed -E 's/^ffmpeg-//; s/\.tar\.xz$//' \
@@ -116,6 +132,12 @@ jobs:
             --enable-swscale \
             --enable-avfilter \
             --enable-zlib \
+            --enable-gpl \
+            --enable-libx264 \
+            --enable-libdav1d \
+            --enable-ffnvcodec \
+            --enable-nvenc \
+            --enable-amf \
             --enable-libmp3lame \
             --enable-libopus \
             --enable-libwebp \
@@ -128,8 +150,8 @@ jobs:
             --enable-parser=h264,hevc,vp8,vp9,av1,aac,aac_latm,ac3,flac,mpegaudio,opus,vorbis,mjpeg,png,webp \
             --enable-bsf=aac_adtstoasc,h264_mp4toannexb,hevc_mp4toannexb,vp9_superframe,av1_metadata,extract_extradata,null \
             \
-            --enable-decoder=aac,aac_fixed,ac3,eac3,flac,alac,mp3,mp3float,opus,vorbis,pcm_s16le,pcm_s16be,pcm_s24le,pcm_s32le,pcm_f32le,pcm_u8,mjpeg,png,webp,bmp,gif,subrip,srt,webvtt,ass,ssa,mov_text,text \
-            --enable-encoder=aac,flac,alac,pcm_s16le,libmp3lame,libopus,vorbis,mjpeg,png,libwebp,libwebp_anim,subrip,srt,webvtt,ass,ssa,mov_text \
+            --enable-decoder=h264,hevc,vp8,vp9,av1,libdav1d,aac,aac_fixed,ac3,eac3,flac,alac,mp3,mp3float,opus,vorbis,pcm_s16le,pcm_s16be,pcm_s24le,pcm_s32le,pcm_f32le,pcm_u8,mjpeg,png,webp,bmp,gif,subrip,srt,webvtt,ass,ssa,mov_text,text \
+            --enable-encoder=libx264,h264_nvenc,hevc_nvenc,h264_amf,hevc_amf,aac,flac,alac,pcm_s16le,libmp3lame,libopus,vorbis,mjpeg,png,libwebp,libwebp_anim,subrip,srt,webvtt,ass,ssa,mov_text \
             \
             --enable-filter=aformat,anull,aresample,asetpts,atempo,channelmap,channelsplit,volume,format,null,scale,copy \
             || { echo "=== ffbuild/config.log (last 40 lines) ==="; tail -n 40 ffbuild/config.log; exit 1; }
@@ -149,8 +171,22 @@ jobs:
           ./ffmpeg.exe -version
           ./ffprobe.exe -version
 
+          echo "=== 校验纯静态链接（系统 DLL 白名单校验，零第三方依赖） ==="
+          objdump -p ffmpeg.exe | grep "DLL Name:"
+          objdump -p ffprobe.exe | grep "DLL Name:"
+          NON_SYS_DLLS="$(objdump -p ffmpeg.exe ffprobe.exe \
+            | awk '/DLL Name:/ {print tolower($3)}' \
+            | sort -u \
+            | grep -Ev '^(kernel32|user32|advapi32|shell32|shlwapi|ole32|oleaut32|ws2_32|bcrypt|gdi32|msvcrt|ucrtbase|ntdll|winmm|vfw32|avicap32|mfplat|dxva2|d3d11|dxgi|secur32|crypt32|psapi|iphlpapi|userenv|rpcrt4|comdlg32|cfgmgr32|api-ms-win-.*|ext-ms-win-.*)\.dll$' || true)"
+          if [ -n "${NON_SYS_DLLS}" ]; then
+            echo "ERROR: 检测到非 Windows 系统 DLL 依赖，打包中止！" >&2
+            echo "${NON_SYS_DLLS}" >&2
+            exit 1
+          fi
+
           echo "=== 校验核心编码器与封装器 ==="
-          ./ffmpeg.exe -hide_banner -encoders | grep -E "libmp3lame|libopus|libwebp| aac | flac | png | mjpeg "
+          ./ffmpeg.exe -hide_banner -decoders | grep -E "libdav1d| h264 | hevc "
+          ./ffmpeg.exe -hide_banner -encoders | grep -E "libx264|h264_nvenc|hevc_nvenc|h264_amf|hevc_amf|libmp3lame|libopus|libwebp| aac | flac | png | mjpeg "
           ./ffmpeg.exe -hide_banner -muxers | grep -E " mp4 | matroska | webm | mp3 | opus | flac | wav "
 
           echo "=== 产物大小 ==="
@@ -161,11 +197,14 @@ jobs:
           zip -9 "../../release/${ZIP_NAME}" ffmpeg.exe ffprobe.exe
           ls -lh "../../release/${ZIP_NAME}"
 
-          # 顺便生成可直接上传到 Cloudflare R2 的 latest.json 模板
           cat > ../../release/latest.json <<EOF
           {
             "version": "${VER}",
-            "url": "https://你的R2自定义域名/ffmpeg/${ZIP_NAME}"
+            "assets": {
+              "windows-x64": "https://updates.ybxzonline.top/releases/ffmpeg/${VER}-b1/ffmpeg-${VER}-ybdown-win64.zip",
+              "macos-arm64": "https://updates.ybxzonline.top/releases/ffmpeg/${VER}-b1/ffmpeg-${VER}-ybdown-macos-arm64.zip",
+              "macos-x64": "https://updates.ybxzonline.top/releases/ffmpeg/${VER}-b1/ffmpeg-${VER}-ybdown-macos-x64.zip"
+            }
           }
           EOF
 
@@ -195,9 +234,15 @@ jobs:
       MACOSX_DEPLOYMENT_TARGET: "12.0"
 
     steps:
-      - name: Install build-time tools (pkg-config & nasm)
+      - name: Install build-time tools (pkg-config, nasm, meson, ninja)
         run: |
-          brew install pkg-config nasm
+          set -euo pipefail
+          HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install pkg-config nasm
+          python3 -m pip install --user --break-system-packages meson ninja
+          PY_USER_BIN="$(python3 -m site --user-base)/bin"
+          echo "${PY_USER_BIN}" >> "$GITHUB_PATH"
+          "${PY_USER_BIN}/meson" --version
+          "${PY_USER_BIN}/ninja" --version
 
       - name: Resolve FFmpeg version
         id: version
@@ -222,7 +267,7 @@ jobs:
           echo "Resolved FFmpeg version: ${RESOLVED}"
           echo "version=${RESOLVED}" >> "$GITHUB_OUTPUT"
 
-      - name: Build static dependencies (lame, opus, libwebp)
+      - name: Build static dependencies (lame, opus, libwebp, x264, dav1d)
         run: |
           set -euo pipefail
           NCPU="$(sysctl -n hw.ncpu)"
@@ -233,11 +278,12 @@ jobs:
           export CXXFLAGS="-O2 -mmacosx-version-min=12.0"
           export LDFLAGS="-mmacosx-version-min=12.0"
 
-          echo "==> [1/3] Building LAME (static)..."
+          echo "==> [1/5] Building LAME (static)..."
           curl -fL --retry 3 "https://downloads.sourceforge.net/project/lame/lame/3.100/lame-3.100.tar.gz" -o deps-src/lame.tar.gz
           mkdir -p deps-src/lame && tar -xf deps-src/lame.tar.gz -C deps-src/lame --strip-components=1
           (
             cd deps-src/lame
+            # 兼容较新 Clang 对旧函数声明与符号表的处理
             sed -i '' '/lame_init_old/d' include/libmp3lame.sym
             ./configure \
               --prefix="${DEPS_PREFIX}" \
@@ -251,7 +297,7 @@ jobs:
             make install
           )
 
-          echo "==> [2/3] Building Opus (static)..."
+          echo "==> [2/5] Building Opus (static)..."
           curl -fL --retry 3 "https://downloads.xiph.org/releases/opus/opus-1.5.2.tar.gz" -o deps-src/opus.tar.gz
           mkdir -p deps-src/opus && tar -xf deps-src/opus.tar.gz -C deps-src/opus --strip-components=1
           (
@@ -266,7 +312,7 @@ jobs:
             make install
           )
 
-          echo "==> [3/3] Building libwebp (static, zero external image deps)..."
+          echo "==> [3/5] Building libwebp (static, zero external image deps)..."
           curl -fL --retry 3 "https://storage.googleapis.com/downloads.webmproject.org/releases/webp/libwebp-1.5.0.tar.gz" -o deps-src/libwebp.tar.gz
           mkdir -p deps-src/libwebp && tar -xf deps-src/libwebp.tar.gz -C deps-src/libwebp --strip-components=1
           (
@@ -285,6 +331,34 @@ jobs:
               --disable-wic
             make -j"${NCPU}"
             make install
+          )
+
+          echo "==> [4/5] Building x264 (static, pinned stable branch for reproducible build)..."
+          git clone --depth 1 --branch stable https://code.videolan.org/videolan/x264.git deps-src/x264
+          (
+            cd deps-src/x264
+            ./configure \
+              --prefix="${DEPS_PREFIX}" \
+              --enable-static \
+              --disable-opencl \
+              --disable-cli
+            make -j"${NCPU}"
+            make install
+          )
+
+          echo "==> [5/5] Building dav1d (static, for fast AV1 software decoding)..."
+          git clone --depth 1 --branch 1.5.1 https://code.videolan.org/videolan/dav1d.git deps-src/dav1d
+          (
+            cd deps-src/dav1d
+            meson setup build \
+              --prefix="${DEPS_PREFIX}" \
+              --buildtype=release \
+              --default-library=static \
+              -Denable_tools=false \
+              -Denable_tests=false \
+              -Denable_examples=false
+            ninja -C build -j"${NCPU}"
+            ninja -C build install
           )
 
           # 确保前缀目录内不存在任何 .dylib，强制链接器只使用静态库 .a
@@ -339,6 +413,9 @@ jobs:
             --enable-iconv \
             --enable-videotoolbox \
             --enable-audiotoolbox \
+            --enable-gpl \
+            --enable-libx264 \
+            --enable-libdav1d \
             --enable-libmp3lame \
             --enable-libopus \
             --enable-libwebp \
@@ -351,8 +428,8 @@ jobs:
             --enable-parser=h264,hevc,vp8,vp9,av1,aac,aac_latm,ac3,flac,mpegaudio,opus,vorbis,mjpeg,png,webp \
             --enable-bsf=aac_adtstoasc,h264_mp4toannexb,hevc_mp4toannexb,vp9_superframe,av1_metadata,extract_extradata,null \
             \
-            --enable-decoder=aac,aac_fixed,ac3,eac3,flac,alac,mp3,mp3float,opus,vorbis,pcm_s16le,pcm_s16be,pcm_s24le,pcm_s32le,pcm_f32le,pcm_u8,mjpeg,png,webp,bmp,gif,subrip,srt,webvtt,ass,ssa,mov_text,text \
-            --enable-encoder=aac,flac,alac,pcm_s16le,libmp3lame,libopus,vorbis,mjpeg,png,libwebp,libwebp_anim,subrip,srt,webvtt,ass,ssa,mov_text \
+            --enable-decoder=h264,hevc,vp8,vp9,av1,libdav1d,aac,aac_fixed,ac3,eac3,flac,alac,mp3,mp3float,opus,vorbis,pcm_s16le,pcm_s16be,pcm_s24le,pcm_s32le,pcm_f32le,pcm_u8,mjpeg,png,webp,bmp,gif,subrip,srt,webvtt,ass,ssa,mov_text,text \
+            --enable-encoder=libx264,h264_videotoolbox,hevc_videotoolbox,aac,flac,alac,pcm_s16le,libmp3lame,libopus,vorbis,mjpeg,png,libwebp,libwebp_anim,subrip,srt,webvtt,ass,ssa,mov_text \
             \
             --enable-filter=aformat,anull,aresample,asetpts,atempo,channelmap,channelsplit,volume,format,null,scale,copy \
             || { echo "=== ffbuild/config.log (last 40 lines) ==="; tail -n 40 ffbuild/config.log; exit 1; }
@@ -387,7 +464,8 @@ jobs:
           ./ffmpeg -hide_banner -hwaccels
 
           echo "=== 校验核心编码器与封装器 ==="
-          ./ffmpeg -hide_banner -encoders | grep -E "libmp3lame|libopus|libwebp| aac | flac | png | mjpeg "
+          ./ffmpeg -hide_banner -decoders | grep -E "libdav1d| h264 | hevc "
+          ./ffmpeg -hide_banner -encoders | grep -E "libx264|h264_videotoolbox|hevc_videotoolbox|libmp3lame|libopus|libwebp| aac | flac | png | mjpeg "
           ./ffmpeg -hide_banner -muxers | grep -E " mp4 | matroska | webm | mp3 | opus | flac | wav "
 
           echo "=== 产物大小 ==="
@@ -403,4 +481,3 @@ jobs:
         with:
           name: ffmpeg-${{ steps.version.outputs.version }}-ybdown-macos-${{ matrix.arch }}
           path: release/*
-# --- 结束 ---
